@@ -1,0 +1,49 @@
+const formats = [
+  { id: "jpg", title: "JPG", mime: "image/jpeg", extension: "jpg" },
+  { id: "png", title: "PNG", mime: "image/png", extension: "png" },
+  { id: "webp", title: "WebP", mime: "image/webp", extension: "webp" },
+  { id: "pdf", title: "PDF", mime: "application/pdf", extension: "pdf" }
+];
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll().then(() => {
+    const parent = chrome.contextMenus.create({ id: "save-image-type", title: "另存圖片類型", contexts: ["image"] });
+    for (const format of formats) {
+      chrome.contextMenus.create({ id: format.id, parentId: parent, title: format.title, contexts: ["image"] });
+    }
+    chrome.contextMenus.create({ id: "preview-image", parentId: parent, title: "放大檢視圖片", contexts: ["image"] });
+  });
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (!tab?.id || !info.srcUrl) return;
+  if (info.menuItemId === "preview-image") {
+    chrome.tabs.sendMessage(tab.id, { type: "PREVIEW_IMAGE", src: info.srcUrl });
+    return;
+  }
+  const format = formats.find((item) => item.id === info.menuItemId);
+  if (format) {
+    fetchAsDataUrl(info.srcUrl).then((src) => {
+      chrome.tabs.sendMessage(tab.id, { type: "CONVERT_IMAGE", src, format });
+    }).catch(() => chrome.tabs.sendMessage(tab.id, { type: "CONVERT_IMAGE", src: info.srcUrl, format }));
+  }
+});
+
+async function fetchAsDataUrl(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const blob = await response.blob();
+  const buffer = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < buffer.length; i += 0x8000) binary += String.fromCharCode(...buffer.subarray(i, i + 0x8000));
+  return `data:${blob.type || "image/png"};base64,${btoa(binary)}`;
+}
+
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message.type !== "DOWNLOAD_DATA" || !message.dataUrl) return;
+  chrome.downloads.download({
+    url: message.dataUrl,
+    filename: message.filename || "image",
+    saveAs: false
+  });
+});
