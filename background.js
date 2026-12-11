@@ -6,7 +6,7 @@ const formats = [
 ];
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.removeAll().then(() => {
+  chrome.contextMenus.removeAll(() => {
     const parent = chrome.contextMenus.create({ id: "save-image-type", title: "另存圖片類型", contexts: ["image"] });
     for (const format of formats) {
       chrome.contextMenus.create({ id: format.id, parentId: parent, title: format.title, contexts: ["image"] });
@@ -18,16 +18,24 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab?.id || !info.srcUrl) return;
   if (info.menuItemId === "preview-image") {
-    chrome.tabs.sendMessage(tab.id, { type: "PREVIEW_IMAGE", src: info.srcUrl });
+    sendToTab(tab.id, { type: "PREVIEW_IMAGE", src: info.srcUrl });
     return;
   }
   const format = formats.find((item) => item.id === info.menuItemId);
   if (format) {
     fetchAsDataUrl(info.srcUrl).then((src) => {
-      chrome.tabs.sendMessage(tab.id, { type: "CONVERT_IMAGE", src, format });
-    }).catch(() => chrome.tabs.sendMessage(tab.id, { type: "CONVERT_IMAGE", src: info.srcUrl, format }));
+      return sendToTab(tab.id, { type: "CONVERT_IMAGE", src, originalSrc: info.srcUrl, format });
+    }).catch(() => sendToTab(tab.id, { type: "CONVERT_IMAGE", src: info.srcUrl, originalSrc: info.srcUrl, format }));
   }
 });
+
+function sendToTab(tabId, message) {
+  try {
+    return Promise.resolve(chrome.tabs.sendMessage(tabId, message)).catch(() => undefined);
+  } catch (_) {
+    return Promise.resolve();
+  }
+}
 
 async function fetchAsDataUrl(url) {
   const response = await fetch(url);

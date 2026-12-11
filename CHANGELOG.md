@@ -2,6 +2,23 @@
 
 本專案遵循[語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [1.1.0] - 2026-12-12
+
+### 新增
+
+- 預覽工具列的下載按鈕改為格式選單，可直接選擇 JPG、PNG、WebP 或 PDF 後下載。
+- 重設大小圖示改為 1:1，更清楚表達還原比例。
+
+### 變更
+
+- 預覽工具列移除上一張／下一張，介面更精簡。
+- 下載檔名沿用原圖名稱並套用所選格式副檔名，同時強化特殊字元處理。
+
+### 修正
+
+- 修正轉檔下載檔名可能變成 `image` 的問題。
+- 改善背景訊息傳送與右鍵選單重建的相容性。
+
 ## [1.0.0] - 2026-12-12
 
 首個公開版本。
@@ -14,4 +31,5 @@
 - 轉檔完全在瀏覽器本機完成，圖片不會上傳至第三方服務。
 - 以 Chrome／Edge Manifest V3 實作，附 MIT License。
 
+[1.1.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.1.0
 [1.0.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.0.0
