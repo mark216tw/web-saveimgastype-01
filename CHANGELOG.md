@@ -2,6 +2,27 @@
 
 本專案遵循[語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [1.2.0] - 2026-12-12
+
+### 新增
+
+- 預覽支援鍵盤操作：`+`／`-` 縮放、`0` 還原檢視、`Esc` 關閉。
+- 支援滑鼠、觸控與觸控筆拖曳，並以指標事件統一處理。
+- JPG 下載可選擇白色或黑色背景，PNG／WebP 保留透明背景。
+- 預覽顯示圖片原始尺寸與目前縮放比例，並提供轉換與下載狀態。
+- 圖片載入失敗時提供「重試」按鈕。
+
+### 變更
+
+- 預覽工具列圖示改為文字符號，重設檢視同時還原旋轉。
+- 格式轉檔與 PDF 產生改用 Blob，降低記憶體用量並提升穩定性。
+- 下載遇到同名檔案時自動重新命名。
+
+### 修正
+
+- 修正超大圖片轉換可能失敗或佔用過多記憶體的問題。
+- 修正下載與複製失敗時缺乏提示的問題。
+
 ## [1.1.0] - 2026-12-12
 
 ### 新增
@@ -31,5 +52,6 @@
 - 轉檔完全在瀏覽器本機完成，圖片不會上傳至第三方服務。
 - 以 Chrome／Edge Manifest V3 實作，附 MIT License。
 
+[1.2.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.2.0
 [1.1.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.1.0
 [1.0.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.0.0

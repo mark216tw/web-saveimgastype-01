@@ -7,10 +7,13 @@
   let x = 0;
   let y = 0;
   let dragging = false;
+  let pointerId = null;
   let startX = 0;
   let startY = 0;
   let startOffsetX = 0;
   let startOffsetY = 0;
+  let previewCleanup;
+  let conversionBusy = false;
 
   const formats = {
     jpg: { id: "jpg", label: "JPG", mime: "image/jpeg", ext: "jpg" },
@@ -18,6 +21,9 @@
     webp: { id: "webp", label: "WebP", mime: "image/webp", ext: "webp" },
     pdf: { id: "pdf", label: "PDF", mime: "application/pdf", ext: "pdf" }
   };
+
+  const MAX_CANVAS_EDGE = 16384;
+  const MAX_CANVAS_PIXELS = 100_000_000;
 
   function imageName(src, ext) {
     try {
@@ -36,39 +42,64 @@
       const img = new Image();
       img.crossOrigin = "anonymous";
       img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error("無法讀取圖片"));
+      img.onerror = () => reject(new Error("無法讀取圖片，可能受到來源網站限制"));
       img.src = src;
     });
   }
 
-  function canvasFor(img) {
-    const canvas = document.createElement("canvas");
+  function canvasFor(img, angle = rotation, background = "transparent") {
     const sourceWidth = img.naturalWidth || img.width;
     const sourceHeight = img.naturalHeight || img.height;
-    const quarterTurn = Math.abs(rotation % 180) === 90;
-    canvas.width = quarterTurn ? sourceHeight : sourceWidth;
-    canvas.height = quarterTurn ? sourceWidth : sourceHeight;
+    const quarterTurn = Math.abs(angle % 180) === 90;
+    const width = quarterTurn ? sourceHeight : sourceWidth;
+    const height = quarterTurn ? sourceWidth : sourceHeight;
+    if (!width || !height || width > MAX_CANVAS_EDGE || height > MAX_CANVAS_EDGE || width * height > MAX_CANVAS_PIXELS) {
+      throw new Error("圖片尺寸過大，請先縮小圖片後再轉換");
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext("2d");
-    ctx.translate(canvas.width / 2, canvas.height / 2);
-    ctx.rotate(rotation * Math.PI / 180);
+    if (!ctx) throw new Error("瀏覽器無法建立圖片轉換畫布");
+    if (background !== "transparent") {
+      ctx.fillStyle = background;
+      ctx.fillRect(0, 0, width, height);
+    }
+    ctx.translate(width / 2, height / 2);
+    ctx.rotate(angle * Math.PI / 180);
     ctx.drawImage(img, -sourceWidth / 2, -sourceHeight / 2);
     return canvas;
   }
 
-  function makePdf(jpegUrl, width, height) {
-    const raw = atob(jpegUrl.split(",")[1]);
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    const maxW = 595, maxH = 842, ratio = Math.min(maxW / width, maxH / height, 1);
-    const w = Math.round(width * ratio), h = Math.round(height * ratio);
+  function canvasBlob(canvas, type, quality) {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("瀏覽器無法產生轉換檔案")), type, quality);
+    });
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("無法準備下載檔案"));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function makePdf(jpegBytes, width, height) {
+    const maxW = 595;
+    const maxH = 842;
+    const ratio = Math.min(maxW / width, maxH / height, 1);
+    const w = Math.max(1, Math.round(width * ratio));
+    const h = Math.max(1, Math.round(height * ratio));
+    const encoder = new TextEncoder();
     const objects = [
       `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
       `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`,
       `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`,
-      `4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${bytes.length} >>\nstream\n`,
+      `4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`,
       `5 0 obj\n<< /Length ${(`q ${w} 0 0 ${h} 0 0 cm /Im Do Q`).length} >>\nstream\nq ${w} 0 0 ${h} 0 0 cm /Im Do Q\nendstream\nendobj\n`
     ];
-    const encoder = new TextEncoder();
     const chunks = [encoder.encode("%PDF-1.4\n")];
     const offsets = [0];
     let length = chunks[0].length;
@@ -78,8 +109,8 @@
       chunks.push(text);
       length += text.length;
       if (i === 3) {
-        chunks.push(bytes);
-        length += bytes.length;
+        chunks.push(jpegBytes);
+        length += jpegBytes.length;
         const end = encoder.encode("\nendstream\nendobj\n");
         chunks.push(end);
         length += end.length;
@@ -93,37 +124,95 @@
       output.set(chunk, position);
       position += chunk.length;
     }
-    let binary = "";
-    for (let i = 0; i < output.length; i += 0x8000) binary += String.fromCharCode(...output.subarray(i, i + 0x8000));
-    return `data:application/pdf;base64,${btoa(binary)}`;
+    return new Blob([output], { type: "application/pdf" });
+  }
+
+  function setStatus(message, isError = false) {
+    const status = overlay?.querySelector(".sit-status");
+    if (!status) return;
+    status.textContent = message;
+    status.classList.toggle("sit-status-error", isError);
+    status.hidden = !message;
+  }
+
+  function setButtonsDisabled(disabled) {
+    overlay?.querySelectorAll("button").forEach((button) => {
+      button.disabled = disabled;
+    });
   }
 
   async function download(src, format) {
+    if (!format || conversionBusy) return;
+    conversionBusy = true;
+    setButtonsDisabled(true);
+    setStatus(`正在轉換為 ${format.label}…`);
     try {
       const img = await loadImage(src);
-      const canvas = canvasFor(img);
-      const dataUrl = format.id === "pdf"
-        ? makePdf(canvas.toDataURL("image/jpeg", .92), canvas.width, canvas.height)
-        : canvas.toDataURL(format.mime, format.id === "jpg" ? .92 : undefined);
+      const background = format.id === "jpg" ? (overlay?.querySelector("[data-background].sit-selected")?.dataset.background || "#fff") : "transparent";
+      const canvas = canvasFor(img, rotation, background);
+      let outputBlob;
+      if (format.id === "pdf") {
+        const jpegBlob = await canvasBlob(canvas, "image/jpeg", .92);
+        outputBlob = makePdf(new Uint8Array(await jpegBlob.arrayBuffer()), canvas.width, canvas.height);
+      } else {
+        outputBlob = await canvasBlob(canvas, format.mime, format.id === "jpg" || format.id === "webp" ? .92 : undefined);
+      }
+      const dataUrl = await blobToDataUrl(outputBlob);
       chrome.runtime.sendMessage({
         type: "DOWNLOAD_DATA",
         dataUrl,
-        filename: imageName(currentImage || src, format.ext || format.extension)
+        filename: imageName(currentImage || src, format.ext)
+      }, () => {
+        if (chrome.runtime.lastError) {
+          setStatus(`下載失敗：${chrome.runtime.lastError.message}`, true);
+          return;
+        }
+        setStatus("已開始下載");
       });
     } catch (error) {
-      alert("圖片無法轉換。此圖片可能禁止跨來源讀取，請嘗試在圖片預覽中操作或下載原圖。\n" + error.message);
+      setStatus(error.message || "圖片轉換失敗", true);
+      if (!overlay) alert(`圖片無法轉換。${error.message || "請稍後再試"}`);
+    } finally {
+      conversionBusy = false;
+      setButtonsDisabled(false);
     }
   }
 
   function updateTransform() {
     if (imageView) imageView.style.transform = `translate(${x}px, ${y}px) scale(${scale}) rotate(${rotation}deg)`;
+    const zoom = overlay?.querySelector(".sit-zoom");
+    if (zoom) zoom.textContent = `${Math.round(scale * 100)}%`;
+  }
+
+  function updateInfo() {
+    if (!imageView?.naturalWidth) return;
+    const info = overlay?.querySelector(".sit-info");
+    if (info) info.textContent = `${imageView.naturalWidth} × ${imageView.naturalHeight}`;
   }
 
   function close() {
+    previewCleanup?.();
+    previewCleanup = null;
     overlay?.remove();
     overlay = null;
     imageView = null;
+    dragging = false;
+    pointerId = null;
     document.body.style.overflow = "";
+  }
+
+  function zoomAt(clientX, clientY, factor) {
+    if (!imageView) return;
+    const rect = imageView.getBoundingClientRect();
+    const oldScale = scale;
+    const nextScale = Math.min(8, Math.max(.1, scale * factor));
+    if (nextScale === oldScale) return;
+    const centerX = clientX - (rect.left + rect.width / 2);
+    const centerY = clientY - (rect.top + rect.height / 2);
+    x += centerX * (1 - nextScale / oldScale);
+    y += centerY * (1 - nextScale / oldScale);
+    scale = nextScale;
+    updateTransform();
   }
 
   function openPreview(src) {
@@ -135,77 +224,113 @@
     y = 0;
     overlay = document.createElement("div");
     overlay.className = "sit-overlay";
-    overlay.innerHTML = `<div class="sit-stage"><img class="sit-image" draggable="false"><div class="sit-error"></div></div><div class="sit-tools" role="toolbar" aria-label="圖片工具"><button data-action="reset" aria-label="重設大小" title="重設大小"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="4" width="21" height="16" rx="3"/><text x="12" y="12" text-anchor="middle" dominant-baseline="central" fill="currentColor" stroke="none" font-size="8" font-weight="700">1:1</text></svg></button><button data-action="rotate" aria-label="旋轉" title="旋轉"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button><button data-action="copy" aria-label="複製圖片" title="複製圖片"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button><div class="sit-download"><button data-action="download" aria-label="下載圖片" title="下載圖片"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/></svg></button><div class="sit-format-menu" role="menu"><button data-format="jpg">JPG</button><button data-format="png">PNG</button><button data-format="webp">WebP</button><button data-format="pdf">PDF</button></div></div><button data-action="fullscreen" aria-label="全螢幕" title="全螢幕"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button><button class="sit-close" data-action="close" aria-label="關閉" title="關閉"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-label", "圖片預覽");
+    overlay.innerHTML = `<div class="sit-stage"><img class="sit-image" draggable="false" alt="圖片預覽"><div class="sit-error" role="alert"></div></div><div class="sit-meta"><span class="sit-info"></span><span class="sit-zoom">100%</span></div><div class="sit-status" role="status" hidden></div><div class="sit-tools" role="toolbar" aria-label="圖片工具"><button data-action="reset" aria-label="重設檢視" title="重設檢視">1:1</button><button data-action="rotate" aria-label="旋轉" title="旋轉">↻</button><button data-action="copy" aria-label="複製圖片" title="複製圖片">⧉</button><div class="sit-download"><button data-action="download" aria-label="下載圖片" title="下載圖片">↓</button><div class="sit-format-menu" role="menu"><button data-format="jpg">JPG</button><button data-format="png">PNG</button><button data-format="webp">WebP</button><button data-format="pdf">PDF</button><div class="sit-backgrounds"><span>JPG 背景</span><button data-background="#fff" class="sit-selected">白</button><button data-background="#000">黑</button></div></div></div><button data-action="fullscreen" aria-label="全螢幕" title="全螢幕">⛶</button><button class="sit-close" data-action="close" aria-label="關閉預覽" title="關閉預覽">×</button></div>`;
     document.body.appendChild(overlay);
     document.body.style.overflow = "hidden";
     imageView = overlay.querySelector(".sit-image");
     imageView.src = src;
-    overlay.addEventListener("click", handleToolbar);
-    overlay.addEventListener("wheel", (e) => {
-      if (!e.target.closest(".sit-image")) return;
-      e.preventDefault();
-      scale = Math.min(8, Math.max(.1, scale * (e.deltaY < 0 ? 1.12 : .89)));
+
+    const onKeyDown = (event) => {
+      if (!overlay) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (document.fullscreenElement) document.exitFullscreen();
+        else close();
+      } else if (event.key === "+" || event.key === "=") zoomAt(innerWidth / 2, innerHeight / 2, 1.12);
+      else if (event.key === "-") zoomAt(innerWidth / 2, innerHeight / 2, .89);
+      else if (event.key === "0") { scale = 1; x = 0; y = 0; updateTransform(); }
+    };
+    const onPointerMove = (event) => {
+      if (!dragging || event.pointerId !== pointerId) return;
+      x = startOffsetX + event.clientX - startX;
+      y = startOffsetY + event.clientY - startY;
       updateTransform();
+    };
+    const onPointerUp = (event) => {
+      if (event.pointerId !== pointerId) return;
+      dragging = false;
+      pointerId = null;
+      imageView.classList.remove("sit-dragging");
+      imageView.releasePointerCapture?.(event.pointerId);
+    };
+    previewCleanup = () => {
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+
+    overlay.addEventListener("click", handleToolbar);
+    overlay.addEventListener("wheel", (event) => {
+      if (!event.target.closest(".sit-image")) return;
+      event.preventDefault();
+      zoomAt(event.clientX, event.clientY, event.deltaY < 0 ? 1.12 : .89);
     }, { passive: false });
-    imageView.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return;
+    imageView.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
       dragging = true;
-      startX = e.clientX;
-      startY = e.clientY;
+      pointerId = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
       startOffsetX = x;
       startOffsetY = y;
+      imageView.setPointerCapture?.(event.pointerId);
       imageView.classList.add("sit-dragging");
     });
-    window.addEventListener("mousemove", drag);
-    window.addEventListener("mouseup", stopDrag);
-    imageView.addEventListener("load", updateTransform);
+    imageView.addEventListener("load", () => { updateTransform(); updateInfo(); });
+    imageView.addEventListener("error", () => {
+      const error = overlay.querySelector(".sit-error");
+      error.textContent = "圖片無法載入，可能受到來源網站限制。";
+      error.innerHTML += " <button data-action=\"retry\">重試</button>";
+    });
+    overlay.querySelector(".sit-close")?.focus();
   }
 
-  function drag(e) {
-    if (!dragging) return;
-    x = startOffsetX + e.clientX - startX;
-    y = startOffsetY + e.clientY - startY;
-    updateTransform();
-  }
-
-  function stopDrag() {
-    dragging = false;
-    imageView?.classList.remove("sit-dragging");
-  }
-
-  async function handleToolbar(e) {
-    const formatMenu = overlay.querySelector(".sit-format-menu");
-    if (formatMenu.classList.contains("sit-format-menu-open") && !e.target.closest(".sit-download")) {
-      formatMenu.classList.remove("sit-format-menu-open");
-    }
-    const formatButton = e.target.closest("[data-format]");
-    if (formatButton) {
-      e.stopPropagation();
-      formatMenu.classList.remove("sit-format-menu-open");
-      download(currentImage, formats[formatButton.dataset.format]);
+  async function handleToolbar(event) {
+    if (!overlay) return;
+    const menu = overlay.querySelector(".sit-format-menu");
+    const backgroundButton = event.target.closest("[data-background]");
+    if (backgroundButton) {
+      menu.querySelectorAll("[data-background]").forEach((button) => button.classList.remove("sit-selected"));
+      backgroundButton.classList.add("sit-selected");
       return;
     }
-    const action = e.target.closest("button")?.dataset.action;
+    const formatButton = event.target.closest("[data-format]");
+    if (formatButton) {
+      menu.classList.remove("sit-format-menu-open");
+      await download(currentImage, formats[formatButton.dataset.format]);
+      return;
+    }
+    const action = event.target.closest("button")?.dataset.action;
     if (!action) return;
     if (action === "close") close();
-    if (action === "reset") { scale = 1; x = 0; y = 0; updateTransform(); }
+    if (action === "retry") { imageView.src = ""; imageView.src = currentImage; }
+    if (action === "reset") { scale = 1; rotation = 0; x = 0; y = 0; updateTransform(); }
     if (action === "rotate") { rotation = (rotation + 90) % 360; updateTransform(); }
-    if (action === "download") formatMenu.classList.toggle("sit-format-menu-open");
+    if (action === "download") menu.classList.toggle("sit-format-menu-open");
     if (action === "copy") {
       try {
-        const canvas = canvasFor(await loadImage(currentImage));
-        const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+        setStatus("正在複製圖片…");
+        const canvas = canvasFor(await loadImage(currentImage), rotation);
+        const blob = await canvasBlob(canvas, "image/png");
         await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-      } catch (_) { alert("目前瀏覽器無法複製此圖片"); }
+        setStatus("已複製到剪貼簿");
+      } catch (error) { setStatus(error.message || "目前瀏覽器無法複製此圖片", true); }
     }
     if (action === "fullscreen") {
-      if (!document.fullscreenElement) overlay.requestFullscreen();
-      else document.exitFullscreen();
+      if (!document.fullscreenElement) await overlay.requestFullscreen();
+      else await document.exitFullscreen();
     }
   }
 
-  document.addEventListener("contextmenu", (e) => {
-    const img = e.target.closest?.("img");
+  document.addEventListener("contextmenu", (event) => {
+    const img = event.target.closest?.("img");
     if (img) currentImage = img.currentSrc || img.src;
   }, true);
   chrome.runtime.onMessage.addListener((message) => {
@@ -215,7 +340,8 @@
       download(message.src, message.format);
     }
   });
+
   const style = document.createElement("style");
-  style.textContent = `.sit-overlay{position:fixed;inset:0;z-index:2147483647;background:#111;color:#fff;font:14px system-ui;display:block}.sit-stage{position:absolute;inset:0;overflow:hidden;display:flex;align-items:center;justify-content:center}.sit-image{max-width:100%;max-height:100%;object-fit:contain;cursor:grab;user-select:none;transform-origin:center}.sit-image.sit-dragging{cursor:grabbing}.sit-tools{position:absolute;top:18px;right:18px;z-index:1;display:flex;align-items:center;gap:7px;padding:8px;background:transparent}.sit-tools button{width:36px;height:36px;padding:0;display:flex;align-items:center;justify-content:center;line-height:1;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:rgba(255,255,255,.12);color:#fff;cursor:pointer;font:22px/1 system-ui;transition:background .15s,transform .15s}.sit-tools button:hover{background:rgba(255,255,255,.28);transform:translateY(-1px)}.sit-tools button:active{transform:translateY(0)}.sit-tools button svg{width:20px;height:20px;display:block;pointer-events:none}.sit-tools .sit-close{margin-left:4px;background:rgba(255,80,80,.45)}.sit-tools .sit-close:hover{background:rgba(255,80,80,.7)}.sit-download{position:relative}.sit-format-menu{display:none;position:absolute;top:44px;right:0;min-width:82px;padding:5px;background:#292929;border:1px solid rgba(255,255,255,.2);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.4)}.sit-format-menu-open{display:block}.sit-format-menu button{width:100%;height:30px;border:0;border-radius:5px;background:transparent;font:14px system-ui;justify-content:flex-start;padding:0 9px}.sit-format-menu button:hover{background:rgba(255,255,255,.18);transform:none}.sit-error{position:absolute;color:#f88}`;
+  style.textContent = `.sit-overlay{position:fixed;inset:0;z-index:2147483647;background:#111;color:#fff;font:14px system-ui,sans-serif;display:block;touch-action:none}.sit-stage{position:absolute;inset:0;overflow:hidden;display:flex;align-items:center;justify-content:center}.sit-image{max-width:100%;max-height:100%;object-fit:contain;cursor:grab;user-select:none;touch-action:none;transform-origin:center}.sit-image.sit-dragging{cursor:grabbing}.sit-tools{position:absolute;top:18px;right:18px;z-index:2;display:flex;align-items:center;gap:7px}.sit-tools button{min-width:36px;height:36px;padding:0 9px;display:flex;align-items:center;justify-content:center;line-height:1;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:rgba(255,255,255,.12);color:#fff;cursor:pointer;font:18px/1 system-ui}.sit-tools button:hover{background:rgba(255,255,255,.28)}.sit-tools button:disabled{opacity:.45;cursor:wait}.sit-close{background:rgba(255,80,80,.45)!important;font-size:24px!important}.sit-download{position:relative}.sit-format-menu{display:none;position:absolute;top:44px;right:0;min-width:130px;padding:5px;background:#292929;border:1px solid rgba(255,255,255,.2);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.4)}.sit-format-menu-open{display:block}.sit-format-menu button{width:100%;height:30px;border:0;background:transparent;font:14px system-ui;justify-content:flex-start}.sit-format-menu button:hover{background:rgba(255,255,255,.18)}.sit-backgrounds{display:flex;align-items:center;gap:3px;border-top:1px solid #555;margin-top:4px;padding:5px 3px 0;font-size:11px}.sit-backgrounds span{margin-right:auto}.sit-backgrounds button{min-width:26px;height:24px;padding:0;justify-content:center}.sit-backgrounds .sit-selected{outline:2px solid #68a8ff}.sit-meta{position:absolute;left:18px;bottom:18px;z-index:2;display:flex;gap:10px;padding:6px 10px;background:rgba(0,0,0,.55);border-radius:6px;color:#ddd}.sit-status{position:absolute;left:50%;top:18px;z-index:3;transform:translateX(-50%);padding:8px 14px;background:rgba(0,0,0,.7);border-radius:6px}.sit-status-error{color:#ffaaa8}.sit-error{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#ffaaa8;text-align:center}.sit-error button{margin-left:6px;padding:4px 8px;border:1px solid #aaa;border-radius:4px;background:#333;color:#fff;cursor:pointer}`;
   document.documentElement.appendChild(style);
 })();

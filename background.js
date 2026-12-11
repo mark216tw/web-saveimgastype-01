@@ -5,7 +5,7 @@ const formats = [
   { id: "pdf", title: "PDF", mime: "application/pdf", extension: "pdf" }
 ];
 
-chrome.runtime.onInstalled.addListener(() => {
+function createContextMenus() {
   chrome.contextMenus.removeAll(() => {
     const parent = chrome.contextMenus.create({ id: "save-image-type", title: "另存圖片類型", contexts: ["image"] });
     for (const format of formats) {
@@ -13,7 +13,10 @@ chrome.runtime.onInstalled.addListener(() => {
     }
     chrome.contextMenus.create({ id: "preview-image", parentId: parent, title: "放大檢視圖片", contexts: ["image"] });
   });
-});
+}
+
+chrome.runtime.onInstalled.addListener(createContextMenus);
+chrome.runtime.onStartup.addListener(createContextMenus);
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab?.id || !info.srcUrl) return;
@@ -52,6 +55,13 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   chrome.downloads.download({
     url: message.dataUrl,
     filename: message.filename || "image",
-    saveAs: false
+    saveAs: false,
+    conflictAction: "uniquify"
+  }, (downloadId) => {
+    if (chrome.runtime.lastError) {
+      console.warn("圖片下載失敗", chrome.runtime.lastError.message);
+      return;
+    }
+    if (downloadId === undefined) console.warn("圖片下載未建立");
   });
 });
