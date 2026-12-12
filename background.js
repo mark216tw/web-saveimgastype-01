@@ -1,3 +1,5 @@
+importScripts("social-images.js");
+
 const formats = [
   { id: "jpg", title: "JPG", mime: "image/jpeg", extension: "jpg" },
   { id: "png", title: "PNG", mime: "image/png", extension: "png" },
@@ -8,10 +10,11 @@ const formats = [
 function createContextMenus() {
   chrome.contextMenus.removeAll(() => {
     const single = chrome.contextMenus.create({ id: "save-image-type", title: "另存圖片類型", contexts: ["image"] });
-    const batch = chrome.contextMenus.create({ id: "batch-save-images", title: "批次轉換頁面圖片", contexts: ["page"] });
+    const socialMenu = { contexts: ["page", "link"], documentUrlPatterns: SocialImages.pagePatterns };
+    const social = chrome.contextMenus.create({ ...socialMenu, id: "save-social-image", title: "另存圖片類型" });
     for (const format of formats) {
       chrome.contextMenus.create({ id: format.id, parentId: single, title: format.title, contexts: ["image"] });
-      chrome.contextMenus.create({ id: `batch-${format.id}`, parentId: batch, title: format.title, contexts: ["page"] });
+      chrome.contextMenus.create({ ...socialMenu, id: `social-${format.id}`, parentId: social, title: format.title });
     }
   });
 }
@@ -21,14 +24,20 @@ chrome.runtime.onStartup.addListener(createContextMenus);
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (tab?.id == null) return;
-  const batchFormat = formats.find((item) => `batch-${item.id}` === info.menuItemId);
-  if (batchFormat) {
-    sendToTab(tab.id, info.frameId, { type: "BATCH_CONVERT", format: batchFormat });
+  const socialFormat = formats.find((item) => `social-${item.id}` === info.menuItemId);
+  if (socialFormat) {
+    const originalSrc = info.mediaType === "image" ? info.srcUrl : undefined;
+    sendToTab(tab.id, info.frameId, { type: "CONVERT_SOCIAL_IMAGE", format: socialFormat, originalSrc });
     return;
   }
   const format = formats.find((item) => item.id === info.menuItemId);
   const originalSrc = info.srcUrl;
   if (!format || !originalSrc) return;
+  const platform = SocialImages.platformFor(info.frameUrl || info.pageUrl);
+  if (platform && SocialImages.isMediaUrl(platform, originalSrc)) {
+    sendToTab(tab.id, info.frameId, { type: "CONVERT_SOCIAL_IMAGE", format, originalSrc });
+    return;
+  }
   let src = originalSrc;
   if (/^https?:\/\//i.test(src)) {
     try {
@@ -48,10 +57,14 @@ function sendToTab(tabId, frameId, message) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.type === "BATCH_DOWNLOAD" && Array.isArray(message.files)) {
-    createZip(message.files).then((dataUrl) => {
-      startDownload(dataUrl, message.filename || "images.zip", sendResponse);
-    }).catch((error) => sendResponse({ ok: false, error: error.message }));
+  if (message.type === "FETCH_SOCIAL_IMAGE") {
+    const platform = SocialImages.platformFor(sender.url);
+    if (!platform || !SocialImages.isMediaUrl(platform, message.url)) {
+      sendResponse({ ok: false });
+      return;
+    }
+    fetchSocialImage(message.url).then((dataUrl) => sendResponse({ ok: true, dataUrl }))
+      .catch(() => sendResponse({ ok: false }));
     return true;
   }
   if (message.type === "DOWNLOAD_ORIGINAL" && message.url) {
@@ -63,6 +76,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 });
+
+async function fetchSocialImage(url) {
+  const maxBytes = 32 * 1024 * 1024;
+  const response = await fetch(url, {
+    credentials: "omit", redirect: "error", signal: AbortSignal.timeout(15000)
+  });
+  const type = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+  if (!response.ok || !type?.startsWith("image/") || Number(response.headers.get("Content-Length")) > maxBytes) {
+    throw new Error("無法讀取社群圖片");
+  }
+  const reader = response.body.getReader();
+  const parts = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > maxBytes) throw new Error("圖片檔案過大");
+      parts.push(value);
+    }
+  } finally {
+    if (length > maxBytes) await reader.cancel();
+    reader.releaseLock();
+  }
+  return blobToDataUrl(new Blob(parts, { type }));
+}
 
 function startDownload(url, filename, sendResponse) {
   chrome.downloads.download({
@@ -93,53 +133,4 @@ async function blobToDataUrl(blob) {
     parts.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));
   }
   return `data:${blob.type || "application/octet-stream"};base64,${btoa(parts.join(""))}`;
-}
-
-function base64ToBytes(dataUrl) {
-  const raw = atob(dataUrl.split(",")[1] || "");
-  const bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-  return bytes;
-}
-
-function write16(view, offset, value) { view.setUint16(offset, value, true); }
-function write32(view, offset, value) { view.setUint32(offset, value >>> 0, true); }
-
-function crc32(bytes) {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-async function createZip(files) {
-  const encoder = new TextEncoder();
-  const localParts = [];
-  const centralParts = [];
-  let offset = 0;
-  for (const file of files) {
-    const name = encoder.encode(file.name || "image.bin");
-    const data = base64ToBytes(file.dataUrl);
-    const checksum = crc32(data);
-    const local = new Uint8Array(30 + name.length + data.length);
-    const view = new DataView(local.buffer);
-    write32(view, 0, 0x04034b50); write16(view, 4, 20); write16(view, 8, 0); write16(view, 10, 0);
-    write16(view, 12, 0); write16(view, 14, 0); write32(view, 14, checksum); write32(view, 18, data.length); write32(view, 22, data.length);
-    write16(view, 26, name.length); write16(view, 28, 0); local.set(name, 30); local.set(data, 30 + name.length);
-    localParts.push(local);
-    const central = new Uint8Array(46 + name.length);
-    const centralView = new DataView(central.buffer);
-    write32(centralView, 0, 0x02014b50); write16(centralView, 4, 20); write16(centralView, 6, 20); write16(centralView, 8, 0); write16(centralView, 10, 0);
-    write16(centralView, 12, 0); write16(centralView, 14, 0); write32(centralView, 16, checksum); write32(centralView, 20, data.length); write32(centralView, 24, data.length); write32(centralView, 42, offset);
-    write16(centralView, 28, name.length); central.set(name, 46); centralParts.push(central);
-    offset += local.length;
-  }
-  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
-  const end = new Uint8Array(22);
-  const endView = new DataView(end.buffer);
-  write32(endView, 0, 0x06054b50); write16(endView, 8, files.length); write16(endView, 10, files.length); write32(endView, 12, centralSize); write32(endView, 16, offset);
-  const output = new Blob([...localParts, ...centralParts, end], { type: "application/zip" });
-  return blobToDataUrl(output);
 }

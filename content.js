@@ -3,7 +3,16 @@
   const MAX_CANVAS_EDGE = 16384;
   const MAX_CANVAS_PIXELS = 100_000_000;
   let conversionBusy = false;
-  let pageStatus;
+  let socialContext;
+
+  document.addEventListener("contextmenu", (event) => {
+    if (!event.isTrusted) return;
+    socialContext = null;
+    const platform = SocialImages.platformFor(location.href);
+    if (!platform) return;
+    const src = SocialImages.atPoint(document, event.clientX, event.clientY, platform, event.target);
+    if (src) socialContext = { src, pageUrl: location.href, time: Date.now() };
+  }, true);
 
   function imageName(src, ext) {
     try {
@@ -29,7 +38,8 @@
   }
 
   function canvasFor(img, opaque) {
-    const { naturalWidth: width, naturalHeight: height } = img;
+    const width = img.naturalWidth ?? img.width;
+    const height = img.naturalHeight ?? img.height;
     if (!width || !height || width > MAX_CANVAS_EDGE || height > MAX_CANVAS_EDGE || width * height > MAX_CANVAS_PIXELS) {
       throw new Error("圖片尺寸超出可轉換範圍");
     }
@@ -97,11 +107,36 @@
   }
 
   async function convertImage(src, format) {
-    const img = await loadImage(src);
+    return encodeImage(await loadImage(src), format);
+  }
+
+  async function encodeImage(img, format) {
     const canvas = canvasFor(img, format.id === "jpg" || format.id === "pdf");
     if (format.id !== "pdf") return blobToDataUrl(await canvasBlob(canvas, format.mime));
     const jpeg = await canvasBlob(canvas, "image/jpeg");
     return blobToDataUrl(makePdf(new Uint8Array(await jpeg.arrayBuffer()), canvas.width, canvas.height));
+  }
+
+  async function convertSocialImage(src, format, platform) {
+    if (!SocialImages.isMediaUrl(platform, src)) return convertImage(src, format);
+    let image;
+    try {
+      image = await loadImage(src);
+    } catch (error) {
+      const response = await chrome.runtime.sendMessage({ type: "FETCH_SOCIAL_IMAGE", url: src });
+      if (!response?.ok) throw error;
+      // Decode the fetched bytes directly; the page may prohibit loading data: images.
+      const [header, base64] = response.dataUrl.split(",");
+      const raw = atob(base64);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = raw.charCodeAt(i);
+      image = await createImageBitmap(new Blob([bytes], { type: header.slice(5, -7) }));
+    }
+    try {
+      return await encodeImage(image, format);
+    } finally {
+      image.close?.();
+    }
   }
 
   async function requestDownload(message) {
@@ -109,13 +144,13 @@
     if (!response?.ok) throw new Error(response?.error || "無法建立下載");
   }
 
-  async function download(src, originalSrc, format) {
+  async function download(src, originalSrc, format, platform) {
     if (conversionBusy) return;
     conversionBusy = true;
     try {
       let dataUrl;
       try {
-        dataUrl = await convertImage(src, format).catch((error) => {
+        dataUrl = platform ? await convertSocialImage(originalSrc, format, platform) : await convertImage(src, format).catch((error) => {
           if (src === originalSrc) throw error;
           return convertImage(originalSrc, format);
         });
@@ -133,50 +168,18 @@
     }
   }
 
-  async function batchConvert(format) {
-    if (conversionBusy) return;
-    const sources = [...new Set([...document.images].map((img) => img.currentSrc || img.src).filter(Boolean))].slice(0, 50);
-    if (!sources.length) { alert("目前頁面找不到圖片"); return; }
-    const files = [];
-    conversionBusy = true;
-    try {
-      for (let index = 0; index < sources.length; index++) {
-        setPageStatus(`正在處理第 ${index + 1}/${sources.length} 張圖片…`);
-        const src = sources[index];
-        try {
-          files.push({ name: imageName(src, format.extension), dataUrl: await convertImage(src, format) });
-        } catch (_) { /* Skip images that cannot be converted. */ }
-      }
-      const summary = `批次轉換完成：${files.length}/${sources.length} 張`;
-      if (files.length) {
-        await requestDownload({ type: "BATCH_DOWNLOAD", files, filename: `images-${format.extension}.zip` });
-        alert(`${summary}，已開始下載 ZIP`);
-      } else {
-        alert(`${summary}，沒有可下載的檔案`);
-      }
-    } catch (error) {
-      alert(`批次下載失敗：${error.message}`);
-    } finally {
-      pageStatus?.remove();
-      pageStatus = null;
-      conversionBusy = false;
-    }
-  }
-
-  function setPageStatus(message) {
-    if (!pageStatus) {
-      pageStatus = document.createElement("div");
-      pageStatus.setAttribute("role", "status");
-      pageStatus.style.cssText = "position:fixed;z-index:2147483647;right:16px;bottom:16px;padding:10px 14px;background:#222;color:#fff;border-radius:6px;font:14px system-ui";
-      document.documentElement.appendChild(pageStatus);
-    }
-    pageStatus.textContent = message;
-  }
-
   chrome.runtime.onMessage.addListener((message) => {
     if (message.type === "CONVERT_IMAGE" && message.src && message.originalSrc && message.format) {
       download(message.src, message.originalSrc, message.format);
     }
-    if (message.type === "BATCH_CONVERT" && message.format) batchConvert(message.format);
+    if (message.type === "CONVERT_SOCIAL_IMAGE" && message.format) {
+      const platform = SocialImages.platformFor(location.href);
+      const context = socialContext;
+      socialContext = null;
+      if (!platform || conversionBusy) return;
+      const src = message.originalSrc || (context?.pageUrl === location.href && Date.now() - context.time < 120_000 ? context.src : null);
+      if (src) download(src, src, message.format, platform);
+      else alert("右鍵位置找不到可下載的社群圖片，請直接在貼文或聊天圖片上按右鍵。");
+    }
   });
 })();

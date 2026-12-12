@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "另存圖片類型",
-  "version": "2.0.0",
-  "description": "在網頁圖片上按右鍵，直接另存為 JPG、PNG、WebP 或 PDF，也可批次轉換並下載 ZIP。",
+  "version": "3.0.0",
+  "description": "在網頁圖片上按右鍵，直接另存為 JPG、PNG、WebP 或 PDF。",
   "icons": {
     "16": "icons/download-yellow-16.png",
     "32": "icons/download-yellow-32.png",
@@ -24,7 +24,7 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "js": ["social-images.js", "content.js"],
       "all_frames": true,
       "run_at": "document_idle"
     }

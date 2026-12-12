@@ -2,6 +2,16 @@
 
 本專案遵循[語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [3.0.0] - 2026-12-12
+
+### 新增
+
+- 支援 Instagram、Facebook、Threads、X 與 Facebook Messenger 網頁圖片，增加同名的「另存圖片類型」右鍵備援選單。
+
+### 移除
+
+- 移除「批次轉換頁面圖片」右鍵選單與 ZIP 批次下載。
+
 ## [2.0.0] - 2026-12-12
 
 ### 變更
@@ -20,7 +30,7 @@
 - 右鍵轉檔會在選單所在的頁面或內嵌框架中執行；單張圖片可由背景程序向來源網站讀取。
 - 改善原圖下載檔名與 ZIP 打包在背景程序中的相容性。
 
-## [1.3.1] - 2026-12-12
+## 1.3.1 - 2026-12-12
 
 ### 變更
 
@@ -31,7 +41,7 @@
 
 - 修正格式選單在點擊選單外部時未關閉的問題。
 
-## [1.3.0] - 2026-12-12
+## 1.3.0 - 2026-12-12
 
 ### 新增
 
@@ -40,7 +50,7 @@
 - 可批次轉換頁面圖片並打包為 ZIP。
 - 加入批次轉換進度與失敗數量提示。
 
-## [1.2.0] - 2026-12-12
+## 1.2.0 - 2026-12-12
 
 ### 新增
 
@@ -61,7 +71,7 @@
 - 修正超大圖片轉換可能失敗或佔用過多記憶體的問題。
 - 修正下載與複製失敗時缺乏提示的問題。
 
-## [1.1.0] - 2026-12-12
+## 1.1.0 - 2026-12-12
 
 ### 新增
 
@@ -78,7 +88,7 @@
 - 修正轉檔下載檔名可能變成 `image` 的問題。
 - 改善背景訊息傳送與右鍵選單重建的相容性。
 
-## [1.0.0] - 2026-12-12
+## 1.0.0 - 2026-12-12
 
 首個公開版本。
 
@@ -90,9 +100,5 @@
 - 轉檔完全在瀏覽器本機完成，圖片不會上傳至第三方服務。
 - 以 Chrome／Edge Manifest V3 實作，附 MIT License。
 
+[3.0.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v3.0.0
 [2.0.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v2.0.0
-[1.3.1]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.3.1
-[1.3.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.3.0
-[1.2.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.2.0
-[1.1.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.1.0
-[1.0.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.0.0
