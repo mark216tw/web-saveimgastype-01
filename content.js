@@ -350,6 +350,9 @@
   async function handleToolbar(event) {
     if (!overlay) return;
     const menu = overlay.querySelector(".sit-format-menu");
+    if (menu.classList.contains("sit-format-menu-open") && !event.target.closest(".sit-download")) {
+      menu.classList.remove("sit-format-menu-open");
+    }
     const backgroundButton = event.target.closest("[data-background]");
     if (backgroundButton) {
       menu.querySelectorAll("[data-background]").forEach((button) => button.classList.remove("sit-selected"));
@@ -402,10 +405,6 @@
   }, true);
   chrome.runtime.onMessage.addListener((message) => {
     if (message.type === "PREVIEW_IMAGE") openPreview(message.src);
-    if (message.type === "CONVERT_IMAGE") {
-      currentImage = message.originalSrc || message.src;
-      download(message.src, message.format);
-    }
     if (message.type === "BATCH_CONVERT") batchConvert(message.format);
   });
 

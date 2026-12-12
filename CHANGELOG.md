@@ -2,6 +2,17 @@
 
 本專案遵循[語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [1.3.1] - 2026-12-12
+
+### 變更
+
+- 圖片右鍵選單精簡為「放大檢視圖片」，轉檔與下載統一在預覽工具中操作。
+- 批次轉換維持於頁面右鍵選單，可直接將頁面圖片轉換後打包為 ZIP。
+
+### 修正
+
+- 修正格式選單在點擊選單外部時未關閉的問題。
+
 ## [1.3.0] - 2026-12-12
 
 ### 新增
@@ -61,6 +72,7 @@
 - 轉檔完全在瀏覽器本機完成，圖片不會上傳至第三方服務。
 - 以 Chrome／Edge Manifest V3 實作，附 MIT License。
 
+[1.3.1]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.3.1
 [1.3.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.3.0
 [1.2.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.2.0
 [1.1.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.1.0
