@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "另存圖片類型",
-  "version": "1.2.0",
-  "description": "將網頁圖片另存為 JPG、PNG、WebP 或 PDF，並提供圖片預覽工具。",
+  "version": "1.3.0",
+  "description": "將網頁圖片另存為 JPG、PNG、WebP 或 PDF，支援批次轉換、ZIP 打包與圖片預覽工具。",
   "icons": {
     "16": "icons/download-yellow-16.png",
     "32": "icons/download-yellow-32.png",
