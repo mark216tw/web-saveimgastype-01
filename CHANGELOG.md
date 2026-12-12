@@ -2,6 +2,24 @@
 
 本專案遵循[語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [2.0.0] - 2026-12-12
+
+### 變更
+
+- 在圖片右鍵選單恢復「另存圖片類型」，可直接下載 JPG、PNG、WebP 或 PDF。
+- 保留批次 ZIP 下載；會在下載開始後顯示結果，若沒有成功轉檔的圖片則不建立 ZIP。
+- 統一單張與批次的輸出設定：JPG／WebP 品質為 92%，JPG／PDF 使用白底。
+
+### 移除
+
+- 移除放大檢視、縮放、旋轉、複製及全螢幕等預覽工具。
+- 移除自訂品質、最大寬高及 JPG 背景設定。
+
+### 修正
+
+- 右鍵轉檔會在選單所在的頁面或內嵌框架中執行；單張圖片可由背景程序向來源網站讀取。
+- 改善原圖下載檔名與 ZIP 打包在背景程序中的相容性。
+
 ## [1.3.1] - 2026-12-12
 
 ### 變更
@@ -72,6 +90,7 @@
 - 轉檔完全在瀏覽器本機完成，圖片不會上傳至第三方服務。
 - 以 Chrome／Edge Manifest V3 實作，附 MIT License。
 
+[2.0.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v2.0.0
 [1.3.1]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.3.1
 [1.3.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.3.0
 [1.2.0]: https://github.com/mark216tw/web-saveimgastype-01/releases/tag/v1.2.0
